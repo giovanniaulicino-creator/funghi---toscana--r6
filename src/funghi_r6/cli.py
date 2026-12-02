@@ -501,7 +501,7 @@ def main() -> int:
 
 def _forecast_preflight(http, d1, stations: list[dict], cycle_key: str,
                         target_day: str, out_dir: Path, *, forced: bool) -> tuple[str | None, dict]:
-    """One point can prove unreadiness, never certify all 418 as complete."""
+    """Use a second location after a transient transport failure."""
     existing = d1.load_component_map("forecast", cycle_key)
     probe = min(stations, key=lambda station: station["code"])
     code = probe["code"]
@@ -516,6 +516,20 @@ def _forecast_preflight(http, d1, stations: list[dict], cycle_key: str,
         record = records.get(code)
         # A minimal probe must not replace a full forecast containing min/max,
         # humidity, wind and the other scientific variables in persistent cache.
+    initial_transport_failures = []
+    if not record and transport_failures and all(
+        failure["retryable"] and failure["reason"] in {"timeout", "connection_error"}
+        for failure in transport_failures
+    ):
+        alternative = max(stations, key=lambda station: station["code"])
+        if alternative["code"] != code:
+            initial_transport_failures = transport_failures
+            probe = alternative
+            code = probe["code"]
+            transport_failures = []
+            records, errors = fetch_component(http, [probe], component="forecast_probe",
+                batch_size=1, pause_s=0, cycle_key=cycle_key, failure_details=transport_failures)
+            record = records.get(code)
     now = readiness.utc_now()
     evidence = readiness.forecast_evidence(code, record or {}, target_day)
     issues = evidence["issues"]
@@ -541,6 +555,7 @@ def _forecast_preflight(http, d1, stations: list[dict], cycle_key: str,
               "target_day": target_day, "checked_at": now.isoformat(),
               "deadline_utc": readiness.deadline_utc(target_day), "from_cache": from_cache,
               "issues": issues, "errors": errors, "transport_failures": transport_failures,
+              "initial_transport_failures": initial_transport_failures,
               "evidence": evidence,
               "published": False, "note": "Probe non certifica le altre centraline; ACTIVE non modificato."}
     (out_dir / "forecast-readiness.json").write_text(
