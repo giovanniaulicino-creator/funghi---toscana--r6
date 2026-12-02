@@ -10,11 +10,13 @@ import requests
 
 class FetchError(RuntimeError):
     def __init__(self, message: str, *, retryable: bool = False,
-                 reason: str = "request_error", status_code: int | None = None):
+                 reason: str = "request_error", status_code: int | None = None,
+                 attempts: int | None = None):
         super().__init__(message)
         self.retryable = retryable
         self.reason = reason
         self.status_code = status_code
+        self.attempts = attempts
 
 
 class HttpClient:
@@ -28,7 +30,7 @@ class HttpClient:
         })
 
     def _request(self, url, params, accept, *, decode_json=False,
-                 max_attempts=None, timeout_s=None):
+                 max_attempts=None, timeout_s=None, retry_transport=True):
         attempts = self.max_retries if max_attempts is None else min(self.max_retries, max_attempts)
         last = None
         reason, status, retryable = "request_error", None, False
@@ -76,11 +78,13 @@ class HttpClient:
                     close = getattr(response, "close", None)
                     if close:
                         close()
+            if not retry_transport and reason in {"timeout", "connection_error"}:
+                break
             if attempt + 1 < attempts:
                 time.sleep(delay)
         label = "JSON non valido" if reason == "invalid_json" else "GET fallita"
         raise FetchError(f"{label} dopo {attempt + 1} tentativi: {url}: {last}",
-                         retryable=retryable, reason=reason, status_code=status)
+                         retryable=retryable, reason=reason, status_code=status, attempts=attempt + 1)
 
     def get(self, url: str, *, params: dict[str, Any] | None = None,
             accept: str = "application/json") -> requests.Response:
@@ -88,10 +92,11 @@ class HttpClient:
 
     def get_json(self, url: str, *, params: dict[str, Any] | None = None,
                  max_attempts: int | None = None,
-                 timeout_s: float | tuple[float, float] | None = None) -> Any:
+                 timeout_s: float | tuple[float, float] | None = None,
+                 retry_transport: bool = True) -> Any:
         # Transport and JSON parsing share one attempt budget.
         return self._request(url, params, "application/json", decode_json=True,
-                             max_attempts=max_attempts, timeout_s=timeout_s)
+                             max_attempts=max_attempts, timeout_s=timeout_s, retry_transport=retry_transport)
 
     def get_text(self, url: str, *, params: dict[str, Any] | None = None) -> str:
         response = self.get(url, params=params, accept="text/html,text/plain;q=0.9,*/*;q=0.5")

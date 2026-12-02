@@ -504,6 +504,8 @@ def _forecast_preflight(http, d1, stations: list[dict], cycle_key: str,
     """Use a second location after a transient transport failure."""
     existing = d1.load_component_map("forecast", cycle_key)
     probe = min(stations, key=lambda station: station["code"])
+    alternative = max(stations, key=lambda station: station["code"])
+    has_alternative = alternative["code"] != probe["code"]
     code = probe["code"]
     record = existing.get(code)
     errors = []
@@ -512,24 +514,25 @@ def _forecast_preflight(http, d1, stations: list[dict], cycle_key: str,
                       and reusable_component(probe, "forecast", record.get("payload"), target_day))
     if not from_cache:
         records, errors = fetch_component(http, [probe], component="forecast_probe",
-            batch_size=1, pause_s=0, cycle_key=cycle_key, failure_details=transport_failures)
+            batch_size=1, pause_s=0, cycle_key=cycle_key, failure_details=transport_failures,
+            probe_retry_transport=not has_alternative)
         record = records.get(code)
         # A minimal probe must not replace a full forecast containing min/max,
         # humidity, wind and the other scientific variables in persistent cache.
     initial_transport_failures = []
-    if not record and transport_failures and all(
-        failure["retryable"] and failure["reason"] in {"timeout", "connection_error"}
+    if has_alternative and not record and transport_failures and all(
+        failure["retryable"] and failure.get("attempts") == 1
+        and failure["reason"] in {"timeout", "connection_error"}
         for failure in transport_failures
     ):
-        alternative = max(stations, key=lambda station: station["code"])
-        if alternative["code"] != code:
-            initial_transport_failures = transport_failures
-            probe = alternative
-            code = probe["code"]
-            transport_failures = []
-            records, errors = fetch_component(http, [probe], component="forecast_probe",
-                batch_size=1, pause_s=0, cycle_key=cycle_key, failure_details=transport_failures)
-            record = records.get(code)
+        initial_transport_failures = transport_failures
+        probe = alternative
+        code = probe["code"]
+        transport_failures = []
+        records, errors = fetch_component(http, [probe], component="forecast_probe",
+            batch_size=1, pause_s=0, cycle_key=cycle_key, failure_details=transport_failures,
+            probe_attempts=1)
+        record = records.get(code)
     now = readiness.utc_now()
     evidence = readiness.forecast_evidence(code, record or {}, target_day)
     issues = evidence["issues"]

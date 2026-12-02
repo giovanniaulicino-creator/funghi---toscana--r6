@@ -80,6 +80,8 @@ def fetch_component(
     on_batch: Callable[[str, list[dict[str, Any]]], None] | None = None,
     cycle_key: str | None = None,
     failure_details: list[dict[str, Any]] | None = None,
+    probe_attempts: int = 2,
+    probe_retry_transport: bool = True,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     records: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
@@ -96,7 +98,8 @@ def fetch_component(
             elif component == "forecast_probe":
                 params.update({"daily": ",".join(FIELDS), "past_days": "0", "forecast_days": "16"})
                 payload = http.get_json(FORECAST_URL, params=params,
-                                        max_attempts=2, timeout_s=(5, 20))
+                                        max_attempts=probe_attempts, timeout_s=(5, 20),
+                                        **({} if probe_retry_transport else {"retry_transport": False}))
             elif component == "soil":
                 params["current"] = SOIL_VARS
                 payload = http.get_json(FORECAST_URL, params=params)
@@ -145,7 +148,8 @@ def fetch_component(
                     failure_details.append({"codes": [station["code"] for station in batch],
                         "reason": getattr(exc, "reason", "request_error"),
                         "retryable": getattr(exc, "retryable", False),
-                        "status_code": getattr(exc, "status_code", None)})
+                        "status_code": getattr(exc, "status_code", None),
+                        "attempts": getattr(exc, "attempts", None)})
                 errors.append(f"{label} {batch[0]['code']}..{batch[-1]['code']}: {exc}")
                 print(f"[R6] {component}: {label} ERRORE DEFINITIVO: {exc}", flush=True)
                 return

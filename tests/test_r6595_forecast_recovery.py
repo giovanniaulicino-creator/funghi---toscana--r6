@@ -160,8 +160,14 @@ def test_probe_recovers_then_full_fetch_keeps_all_optional_fields(db, monkeypatc
 
     http = http_with(answer)
     monkeypatch.setattr(readiness, "utc_now", lambda: datetime.fromisoformat(DAY + "T05:00:00+00:00"))
-    status, cached = cli._forecast_preflight(http, db, CODES, DAY + "T00-full", DAY, tmp_path, forced=False)
+    stations = [CODES[0], {**CODES[-1], "lat": 44.0}]
+    status, cached = cli._forecast_preflight(http, db, stations, DAY + "T00-full", DAY, tmp_path, forced=False)
     assert status is None and cached == {}
+    receipt = json.loads((tmp_path / "forecast-readiness.json").read_text(encoding="utf-8"))
+    assert receipt["probe_code"] == max(station["code"] for station in CODES)
+    assert receipt["initial_transport_failures"][0]["reason"] == "timeout"
+    first, second = [call[1]["params"] for call in http.session.calls]
+    assert (first["latitude"], first["longitude"]) != (second["latitude"], second["longitude"])
     assert db.load_component_map("forecast", DAY + "T00-full") == {}
     records, errors = open_meteo.fetch_component(http, CODES[:1], component="forecast", batch_size=1,
         pause_s=0, cycle_key=DAY + "T00-full", on_batch=db.persist_component_batch)
