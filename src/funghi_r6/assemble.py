@@ -207,6 +207,14 @@ def assemble_station(
                 vals.append(max(0, b - a))
         return _mean(vals)
 
+    forecast_dates = _daily_forecast(frc, 15, "time", resolved_target_day)
+    forecast_mins = _daily_forecast(frc, 15, "temperature_2m_min", resolved_target_day)
+    forecast_vpd = _daily_forecast(frc, 15, "vapour_pressure_deficit_max", resolved_target_day)
+    survival_days = [
+        {"day": day, "temperature_min_c": _n(minimum), "vpd_max_kpa": _n(vpd)}
+        for day, minimum, vpd in zip(forecast_dates, forecast_mins, forecast_vpd)
+    ]
+
     qpf_7 = _sum(f_rain_7)
     qpf_15 = _sum(f_rain_15)
     pop_mean_7 = _probability_mean(f_pop_7)
@@ -293,6 +301,7 @@ def assemble_station(
         "forecast_source_kind": "r6-open-meteo-forecast-daily-buckets",
         # R6.40.2 — clima vicino al giorno obiettivo: +7 usa giorni 5–7,
         # +15 usa giorni 12–15. QPF ed ET0 cumulativi restano separati.
+        "forecast_survival_daily_15d": survival_days,
         "forecast_temperature_max_mean_7d_c": _mean(_daily_forecast(frc, 7, "temperature_2m_max", resolved_target_day)),
         "forecast_temperature_max_mean_15d_c": _mean(_daily_forecast(frc, 15, "temperature_2m_max", resolved_target_day)),
         "forecast_humidity_max_mean_7d_pct": _mean(_daily_forecast(frc, 7, "relative_humidity_2m_max", resolved_target_day)),
